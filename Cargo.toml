@@ -1,0 +1,10 @@
+[package]
+name = "redb_crud"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+redb = "2.4.0"
+bincode = "2.0.0-rc.3"
+thiserror = "2.0.9"
+uuid = { version = "1.11.0", features = ["v4"] }
