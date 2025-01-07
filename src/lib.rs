@@ -2,7 +2,8 @@ use bincode::{
     Decode, Encode,
     config::{self, LittleEndian, NoLimit, Varint},
 };
-use redb::{Database, ReadableTable, TableDefinition};
+pub use redb::Database;
+use redb::{ReadableTable, TableDefinition};
 use std::{borrow::Borrow, marker::PhantomData, ptr::drop_in_place, sync::Arc};
 use thiserror::Error;
 
