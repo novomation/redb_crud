@@ -4,7 +4,7 @@ use bincode::{
 };
 pub use redb::Database;
 use redb::{ReadableTable, TableDefinition};
-use std::{borrow::Borrow, marker::PhantomData, pin::Pin, ptr::drop_in_place, sync::Arc};
+use std::{borrow::Borrow, marker::PhantomData, ptr::drop_in_place, sync::Arc};
 use thiserror::Error;
 
 const BINCODE_DB_CONFIG: config::Configuration<LittleEndian, Varint, NoLimit> = config::standard();
@@ -37,7 +37,7 @@ where
 {
     db: Arc<Database>,
     td: TableDefinition<'static, K, Vec<u8>>,
-    name: &'static String,
+    name: &'static str,
     phantom_k: PhantomData<K>,
     phantom_t: PhantomData<T>,
 }
@@ -56,7 +56,7 @@ where
     K: redb::Key + 'static,
 {
     fn drop(&mut self) {
-        unsafe { drop_in_place(self.name as *const _ as *mut String) }
+        unsafe { drop_in_place(self.name as *const _ as *mut str) };
     }
 }
 
@@ -68,8 +68,10 @@ where
     pub fn new(db: Arc<Database>) -> Result<Self, CrudError> {
         // Create a randum database name and leak the name to get a static reference.
         // We manually dropy the memory in the Drop impl
-        let table_name = Box::new(uuid::Uuid::new_v4().to_string());
-        let table_name_ptr = Box::leak(table_name);
+        let table_name = uuid::Uuid::new_v4().to_string();
+        // Hack to allow a reference on Self. Thias also removes the lifetime from the TableDefinition.
+        // Safety: dropping memory in drop
+        let table_name_ptr = table_name.leak();
 
         let table_def = TableDefinition::new(table_name_ptr);
         let write = db.begin_write()?;
@@ -296,6 +298,16 @@ mod test {
         assert_eq!(res, Some(4567));
         assert!(matches!(crud.remove(1), Ok(Some(4567))));
         assert!(crud.get(1).is_none());
+    }
+
+    #[test]
+    fn test_drop() {
+        let db = MockDb::new();
+
+        let crud = Crud::<u64, u64>::new(db.db.clone()).unwrap();
+
+        crud.insert(1, 4567).unwrap();
+        drop(crud);
     }
     #[test]
     fn test_has_no_key() {
