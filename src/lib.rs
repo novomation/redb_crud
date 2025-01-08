@@ -4,7 +4,7 @@ use bincode::{
 };
 pub use redb::Database;
 use redb::{ReadableTable, TableDefinition};
-use std::{borrow::Borrow, marker::PhantomData, ptr::drop_in_place, sync::Arc};
+use std::{borrow::Borrow, marker::PhantomData, pin::Pin, ptr::drop_in_place, sync::Arc};
 use thiserror::Error;
 
 const BINCODE_DB_CONFIG: config::Configuration<LittleEndian, Varint, NoLimit> = config::standard();
@@ -31,18 +31,18 @@ pub enum CrudError {
 /// Useses bincode to serialize data and provides the callic crud operations to
 /// work on the data.
 #[derive(Clone)]
-pub struct Crud<'a, K, T>
+pub struct Crud<K, T>
 where
     K: redb::Key + 'static,
 {
     db: Arc<Database>,
-    td: TableDefinition<'a, K, Vec<u8>>,
-    name: &'a String,
+    td: TableDefinition<'static, K, Vec<u8>>,
+    name: &'static String,
     phantom_k: PhantomData<K>,
     phantom_t: PhantomData<T>,
 }
 
-impl<K, T> std::fmt::Debug for Crud<'_, K, T>
+impl<K, T> std::fmt::Debug for Crud<K, T>
 where
     K: redb::Key + 'static,
 {
@@ -51,7 +51,7 @@ where
     }
 }
 
-impl<K, T> Drop for Crud<'_, K, T>
+impl<K, T> Drop for Crud<K, T>
 where
     K: redb::Key + 'static,
 {
@@ -60,7 +60,7 @@ where
     }
 }
 
-impl<K, T> Crud<'_, K, T>
+impl<K, T> Crud<K, T>
 where
     K: redb::Key + 'static,
 {
