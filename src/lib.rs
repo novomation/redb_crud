@@ -1,6 +1,6 @@
 use bincode::{
-    Decode, Encode,
     config::{self, LittleEndian, NoLimit, Varint},
+    Decode, Encode,
 };
 pub use redb::Database;
 use redb::{ReadableTable, TableDefinition};
