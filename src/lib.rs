@@ -4,7 +4,7 @@ use bincode::{
 };
 pub use redb::Database;
 use redb::{ReadableTable, TableDefinition};
-use std::{borrow::Borrow, marker::PhantomData, ptr::drop_in_place, sync::Arc};
+use std::{marker::PhantomData, ptr::drop_in_place, sync::Arc};
 use thiserror::Error;
 
 const BINCODE_DB_CONFIG: config::Configuration<LittleEndian, Varint, NoLimit> = config::standard();
@@ -33,10 +33,10 @@ pub enum CrudError {
 #[derive(Clone)]
 pub struct Crud<K, T>
 where
-    K: redb::Key + 'static,
+    K: Encode,
 {
     db: Arc<Database>,
-    td: TableDefinition<'static, K, Vec<u8>>,
+    td: TableDefinition<'static, &'static [u8], Vec<u8>>,
     name: &'static str,
     phantom_k: PhantomData<K>,
     phantom_t: PhantomData<T>,
@@ -44,7 +44,7 @@ where
 
 impl<K, T> std::fmt::Debug for Crud<K, T>
 where
-    K: redb::Key + 'static,
+    K: Encode,
 {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("Crud").field("db", &self.db).finish()
@@ -53,16 +53,20 @@ where
 
 impl<K, T> Drop for Crud<K, T>
 where
-    K: redb::Key + 'static,
+    K: Encode,
 {
     fn drop(&mut self) {
         unsafe { drop_in_place(self.name as *const _ as *mut str) };
     }
 }
 
+fn serialize_key(key: impl Encode) -> Result<Vec<u8>, bincode::error::EncodeError> {
+    bincode::encode_to_vec(key, BINCODE_DB_CONFIG)
+}
+
 impl<K, T> Crud<K, T>
 where
-    K: redb::Key + 'static,
+    K: Encode,
 {
     /// Creates a new table for the CRUD operations
     pub fn new(db: Arc<Database>) -> Result<Self, CrudError> {
@@ -90,140 +94,147 @@ where
     }
 
     /// Reads the whole table and returns all values as a list.
-    pub fn get_all(&self) -> Result<Vec<T>, CrudError>
+    pub fn get_all(&self) -> Result<Vec<(K, T)>, CrudError>
     where
-        K: redb::Key,
+        K: Decode,
         T: Decode,
     {
         let read = self.db.begin_read()?;
         let table = read.open_table(self.td)?;
         table
             .iter()?
-            .map(|el| -> Result<T, CrudError> {
-                let (_, val) = el?;
+            .map(|el| -> Result<(K, T), CrudError> {
+                let (key, val) = el?;
                 let val_raw = val.value();
+                let key_raw = key.value();
                 let (val, _) = bincode::decode_from_slice::<T, _>(&val_raw, BINCODE_DB_CONFIG)?;
-                Ok(val)
+                let (key, _) = bincode::decode_from_slice::<K, _>(key_raw, BINCODE_DB_CONFIG)?;
+                Ok((key, val))
             })
             .collect::<Result<Vec<_>, _>>()
     }
 
     /// Returns all values where the predicates evaluate true
-    pub fn get_where<F>(&self, predicate: F) -> Result<Vec<T>, CrudError>
+    pub fn get_where<F>(&self, predicate: F) -> Result<Vec<(K, T)>, CrudError>
     where
-        K: redb::Key,
+        K: Decode,
         T: Decode,
-        F: Fn(&T) -> bool,
+        F: Fn(&K, &T) -> bool,
     {
         let read = self.db.begin_read()?;
         let table = read.open_table(self.td)?;
         table
             .iter()?
+            .map(|el| -> Result<(K, T), CrudError> {
+                let (key, val) = el?;
+                let val_raw = val.value();
+                let key_raw = key.value();
+                let (val, _) = bincode::decode_from_slice::<T, _>(&val_raw, BINCODE_DB_CONFIG)?;
+                let (key, _) = bincode::decode_from_slice::<K, _>(key_raw, BINCODE_DB_CONFIG)?;
+                Ok((key, val))
+            })
             .filter(|el| {
                 if let Ok(el) = el {
-                    let (_, val) = el;
-                    let Ok((val, _)) =
-                        bincode::decode_from_slice::<T, _>(&val.value(), BINCODE_DB_CONFIG)
-                    else {
-                        return false;
-                    };
-
-                    predicate(&val)
+                    let (key, val) = el;
+                    predicate(key, val)
                 } else {
                     false
                 }
             })
-            .map(|el| -> Result<T, CrudError> {
-                let (_, val) = el?;
-                let val_raw = val.value();
-                let (val, _) = bincode::decode_from_slice::<T, _>(&val_raw, BINCODE_DB_CONFIG)?;
-                Ok(val)
-            })
-            .collect::<Result<Vec<_>, _>>()
+            .collect::<Result<Vec<(K, T)>, _>>()
     }
 
     /// Get a entry for the given `key`
-    pub fn get<'k>(&self, key: impl Borrow<K::SelfType<'k>>) -> Option<T>
+    pub fn get(&self, key: K) -> Option<T>
     where
-        K: redb::Key,
+        K: Encode,
         T: Decode,
     {
         let read = self.db.begin_read().ok()?;
         let table = read.open_table(self.td).ok()?;
-        let scope_raw = table.get(key).ok()??;
+        let scope_raw = table.get(serialize_key(key).ok()?.as_slice()).ok()??;
         let (scope, _) =
             bincode::decode_from_slice::<T, _>(&scope_raw.value(), BINCODE_DB_CONFIG).ok()?;
         Some(scope)
     }
 
     /// Insert a new entry
-    pub fn insert<'k>(&self, key: impl Borrow<K::SelfType<'k>>, val: T) -> Result<(), CrudError>
+    pub fn insert(&self, key: K, val: T) -> Result<(), CrudError>
     where
-        K: redb::Key,
+        K: Encode,
         T: Encode,
     {
         let write = self.db.begin_write()?;
         {
             let mut table = write.open_table(self.td)?;
 
-            table.insert(key, bincode::encode_to_vec(val, BINCODE_DB_CONFIG)?)?;
+            table.insert(
+                serialize_key(key)?.as_slice(),
+                bincode::encode_to_vec(val, BINCODE_DB_CONFIG)?,
+            )?;
         }
         write.commit()?;
         Ok(())
     }
 
     /// Update an exisiting value via the provided `on_update` callback
-    pub fn update<'k, F>(
-        &self,
-        key: impl Borrow<K::SelfType<'k>> + Clone,
-        on_update: F,
-    ) -> Result<Option<T>, CrudError>
+    pub fn update<F>(&self, key: K, on_update: F) -> Result<Option<T>, CrudError>
     where
-        K: redb::Key,
-        T: Encode + Decode + Clone,
+        K: Encode,
+        T: Encode + Decode,
         F: Fn(T) -> T,
     {
         let write = self.db.begin_write()?;
+        let key_ser = serialize_key(key)?;
         let old_value = {
             let mut table = write.open_table(self.td)?;
-            let (old_value, updated_value) = {
-                let Some(scope_raw) = table.get(key.clone())? else {
+            let updated_value = {
+                let Some(scope_raw) = table.get(key_ser.as_slice())? else {
                     return Ok(None);
                 };
-                let (value, _) =
+                let (current_value, _) =
                     bincode::decode_from_slice::<T, _>(&scope_raw.value(), BINCODE_DB_CONFIG)?;
-                (value.clone(), on_update(value))
+                on_update(current_value)
             };
-            table.insert(
-                key,
-                bincode::encode_to_vec(updated_value, BINCODE_DB_CONFIG)?,
-            )?;
-            old_value
+            let old: Option<Result<T, CrudError>> = table
+                .insert(
+                    key_ser.as_slice(),
+                    bincode::encode_to_vec(updated_value, BINCODE_DB_CONFIG)?,
+                )?
+                .map(|old| {
+                    let (val, _) =
+                        bincode::decode_from_slice::<T, _>(&old.value(), BINCODE_DB_CONFIG)?;
+                    Ok(val)
+                });
+            old
         };
         write.commit()?;
-        Ok(Some(old_value))
+        match old_value {
+            Some(old_value) => Ok(Some(old_value?)),
+            None => Ok(None),
+        }
     }
 
     /// Tests if the given `key` exists and returns true on existance.
-    pub fn contains_key<'k>(&self, key: impl Borrow<K::SelfType<'k>>) -> Result<bool, CrudError>
+    pub fn contains_key(&self, key: K) -> Result<bool, CrudError>
     where
-        K: redb::Key,
+        K: Encode,
     {
         let read = self.db.begin_read()?;
         let table = read.open_table(self.td)?;
-        Ok(table.get(key)?.is_some())
+        Ok(table.get(serialize_key(key)?.as_slice())?.is_some())
     }
 
     /// Removes the value. Retruns the old value if the key was present
-    pub fn remove<'k>(&self, key: impl Borrow<K::SelfType<'k>>) -> Result<Option<T>, CrudError>
+    pub fn remove(&self, key: K) -> Result<Option<T>, CrudError>
     where
-        K: redb::Key,
+        K: Encode,
         T: Decode,
     {
         let write = self.db.begin_write()?;
         let value = {
             let mut table = write.open_table(self.td)?;
-            let value = table.remove(key)?;
+            let value = table.remove(serialize_key(key)?.as_slice())?;
             value.map(|val| -> Result<T, CrudError> {
                 let val_raw = val.value();
                 let (val, _) = bincode::decode_from_slice::<T, _>(&val_raw, BINCODE_DB_CONFIG)?;
@@ -239,20 +250,22 @@ where
     /// Removes all values where the predicates evaluate true
     pub fn remove_where<F>(&self, predicate: F) -> Result<(), CrudError>
     where
-        K: redb::Key,
+        K: Decode,
         T: Decode,
-        F: for<'k> Fn(K::SelfType<'k>, &T) -> bool,
+        F: for<'k> Fn(&K, &T) -> bool,
     {
         let write = self.db.begin_write()?;
         {
             let mut table = write.open_table(self.td)?;
             table.retain(|key, value| {
-                let Ok((val, _)) = bincode::decode_from_slice::<T, _>(&value, BINCODE_DB_CONFIG)
-                else {
-                    return true;
-                };
-                let remove = predicate(key, &val);
-                !remove
+                let key = bincode::decode_from_slice::<K, _>(key, BINCODE_DB_CONFIG);
+                let val = bincode::decode_from_slice::<T, _>(&value, BINCODE_DB_CONFIG);
+                if let (Ok((key, _)), Ok((val, _))) = (key, val) {
+                    let remove = predicate(&key, &val);
+                    !remove
+                } else {
+                    true
+                }
             })?;
         }
         write.commit()?;
@@ -318,6 +331,17 @@ mod test {
     }
 
     #[test]
+    fn test_get_all() {
+        let db = MockDb::new();
+
+        let crud = Crud::<u64, u64>::new(db.db.clone()).unwrap();
+        crud.insert(1, 88).unwrap();
+        crud.insert(2, 99).unwrap();
+        crud.insert(3, 77).unwrap();
+        crud.get_all().unwrap();
+    }
+
+    #[test]
     fn test_get_where() {
         let db = MockDb::new();
 
@@ -325,12 +349,12 @@ mod test {
         crud.insert(1, 88).unwrap();
         crud.insert(2, 99).unwrap();
         crud.insert(3, 77).unwrap();
-        let res = crud.get_where(|el| *el > 80);
+        let res = crud.get_where(|_, el| *el > 80);
         assert!(res.is_ok());
         let mut res = res.unwrap();
         assert_eq!(res.len(), 2);
-        assert!(matches!(res.pop(), Some(99)));
-        assert!(matches!(res.pop(), Some(88)));
+        assert!(matches!(res.pop(), Some((2, 99))));
+        assert!(matches!(res.pop(), Some((1, 88))));
     }
 
     #[test]
@@ -344,7 +368,7 @@ mod test {
         let res = crud.remove_where(|_, val| *val > 80);
         assert!(res.is_ok());
         let left = crud.get_all().unwrap();
-        assert_eq!(left, vec![77]);
+        assert_eq!(left, vec![(3, 77)]);
     }
 
     #[test]
