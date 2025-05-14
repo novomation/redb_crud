@@ -12,19 +12,19 @@ const BINCODE_DB_CONFIG: config::Configuration<LittleEndian, Varint, NoLimit> = 
 #[derive(Error, Debug)]
 pub enum CrudError {
     #[error("Database {0}")]
-    Database(#[from] redb::DatabaseError),
+    Database(#[from] Box<redb::DatabaseError>),
     #[error("DatabaseTransaction {0}")]
-    DatabaseTransaction(#[from] redb::TransactionError),
+    DatabaseTransaction(#[from] Box<redb::TransactionError>),
     #[error("DatabaseTable {0}")]
-    DatabaseTable(#[from] redb::TableError),
+    DatabaseTable(#[from] Box<redb::TableError>),
     #[error("DatabaseCommit {0}")]
-    DatabaseCommit(#[from] redb::CommitError),
+    DatabaseCommit(#[from] Box<redb::CommitError>),
     #[error("DatabaseCommit {0}")]
-    DatabaseStorage(#[from] redb::StorageError),
+    DatabaseStorage(#[from] Box<redb::StorageError>),
     #[error("BincodeDecodeError {0}")]
-    BincodeDecode(#[from] bincode::error::DecodeError),
+    BincodeDecode(#[from] Box<bincode::error::DecodeError>),
     #[error("BincodeEncodeError {0}")]
-    BincodeEncode(#[from] bincode::error::EncodeError),
+    BincodeEncode(#[from] Box<bincode::error::EncodeError>),
 }
 
 /// Generic CRUD functions for a redb database table
@@ -78,11 +78,11 @@ where
         let table_name_ptr = table_name.leak();
 
         let table_def = TableDefinition::new(table_name_ptr);
-        let write = db.begin_write()?;
+        let write = db.begin_write().map_err(Box::new)?;
         {
-            let _ = write.open_table(table_def)?;
+            let _ = write.open_table(table_def).map_err(Box::new)?;
         }
-        write.commit()?;
+        write.commit().map_err(Box::new)?;
 
         Ok(Self {
             db,
@@ -96,19 +96,22 @@ where
     /// Reads the whole table and returns all values as a list.
     pub fn get_all(&self) -> Result<Vec<(K, T)>, CrudError>
     where
-        K: Decode,
-        T: Decode,
+        K: Decode<()>,
+        T: Decode<()>,
     {
-        let read = self.db.begin_read()?;
-        let table = read.open_table(self.td)?;
+        let read = self.db.begin_read().map_err(Box::new)?;
+        let table = read.open_table(self.td).map_err(Box::new)?;
         table
-            .iter()?
+            .iter()
+            .map_err(Box::new)?
             .map(|el| -> Result<(K, T), CrudError> {
-                let (key, val) = el?;
+                let (key, val) = el.map_err(Box::new)?;
                 let val_raw = val.value();
                 let key_raw = key.value();
-                let (val, _) = bincode::decode_from_slice::<T, _>(&val_raw, BINCODE_DB_CONFIG)?;
-                let (key, _) = bincode::decode_from_slice::<K, _>(key_raw, BINCODE_DB_CONFIG)?;
+                let (val, _) = bincode::decode_from_slice::<T, _>(&val_raw, BINCODE_DB_CONFIG)
+                    .map_err(Box::new)?;
+                let (key, _) = bincode::decode_from_slice::<K, _>(key_raw, BINCODE_DB_CONFIG)
+                    .map_err(Box::new)?;
                 Ok((key, val))
             })
             .collect::<Result<Vec<_>, _>>()
@@ -117,20 +120,23 @@ where
     /// Returns all values where the predicates evaluate true
     pub fn get_where<F>(&self, predicate: F) -> Result<Vec<(K, T)>, CrudError>
     where
-        K: Decode,
-        T: Decode,
+        K: Decode<()>,
+        T: Decode<()>,
         F: Fn(&K, &T) -> bool,
     {
-        let read = self.db.begin_read()?;
-        let table = read.open_table(self.td)?;
+        let read = self.db.begin_read().map_err(Box::new)?;
+        let table = read.open_table(self.td).map_err(Box::new)?;
         table
-            .iter()?
+            .iter()
+            .map_err(Box::new)?
             .map(|el| -> Result<(K, T), CrudError> {
-                let (key, val) = el?;
+                let (key, val) = el.map_err(Box::new)?;
                 let val_raw = val.value();
                 let key_raw = key.value();
-                let (val, _) = bincode::decode_from_slice::<T, _>(&val_raw, BINCODE_DB_CONFIG)?;
-                let (key, _) = bincode::decode_from_slice::<K, _>(key_raw, BINCODE_DB_CONFIG)?;
+                let (val, _) = bincode::decode_from_slice::<T, _>(&val_raw, BINCODE_DB_CONFIG)
+                    .map_err(Box::new)?;
+                let (key, _) = bincode::decode_from_slice::<K, _>(key_raw, BINCODE_DB_CONFIG)
+                    .map_err(Box::new)?;
                 Ok((key, val))
             })
             .filter(|el| {
@@ -148,7 +154,7 @@ where
     pub fn get(&self, key: K) -> Option<T>
     where
         K: Encode,
-        T: Decode,
+        T: Decode<()>,
     {
         let read = self.db.begin_read().ok()?;
         let table = read.open_table(self.td).ok()?;
@@ -164,16 +170,18 @@ where
         K: Encode,
         T: Encode,
     {
-        let write = self.db.begin_write()?;
+        let write = self.db.begin_write().map_err(Box::new)?;
         {
-            let mut table = write.open_table(self.td)?;
+            let mut table = write.open_table(self.td).map_err(Box::new)?;
 
-            table.insert(
-                serialize_key(key)?.as_slice(),
-                bincode::encode_to_vec(val, BINCODE_DB_CONFIG)?,
-            )?;
+            table
+                .insert(
+                    serialize_key(key).map_err(Box::new)?.as_slice(),
+                    bincode::encode_to_vec(val, BINCODE_DB_CONFIG).map_err(Box::new)?,
+                )
+                .map_err(Box::new)?;
         }
-        write.commit()?;
+        write.commit().map_err(Box::new)?;
         Ok(())
     }
 
@@ -181,34 +189,37 @@ where
     pub fn update<F>(&self, key: K, on_update: F) -> Result<Option<T>, CrudError>
     where
         K: Encode,
-        T: Encode + Decode,
+        T: Encode + Decode<()>,
         F: Fn(T) -> T,
     {
-        let write = self.db.begin_write()?;
-        let key_ser = serialize_key(key)?;
+        let write = self.db.begin_write().map_err(Box::new)?;
+        let key_ser = serialize_key(key).map_err(Box::new)?;
         let old_value = {
-            let mut table = write.open_table(self.td)?;
+            let mut table = write.open_table(self.td).map_err(Box::new)?;
             let updated_value = {
-                let Some(scope_raw) = table.get(key_ser.as_slice())? else {
+                let Some(scope_raw) = table.get(key_ser.as_slice()).map_err(Box::new)? else {
                     return Ok(None);
                 };
                 let (current_value, _) =
-                    bincode::decode_from_slice::<T, _>(&scope_raw.value(), BINCODE_DB_CONFIG)?;
+                    bincode::decode_from_slice::<T, _>(&scope_raw.value(), BINCODE_DB_CONFIG)
+                        .map_err(Box::new)?;
                 on_update(current_value)
             };
             let old: Option<Result<T, CrudError>> = table
                 .insert(
                     key_ser.as_slice(),
-                    bincode::encode_to_vec(updated_value, BINCODE_DB_CONFIG)?,
-                )?
+                    bincode::encode_to_vec(updated_value, BINCODE_DB_CONFIG).map_err(Box::new)?,
+                )
+                .map_err(Box::new)?
                 .map(|old| {
                     let (val, _) =
-                        bincode::decode_from_slice::<T, _>(&old.value(), BINCODE_DB_CONFIG)?;
+                        bincode::decode_from_slice::<T, _>(&old.value(), BINCODE_DB_CONFIG)
+                            .map_err(Box::new)?;
                     Ok(val)
                 });
             old
         };
-        write.commit()?;
+        write.commit().map_err(Box::new)?;
         match old_value {
             Some(old_value) => Ok(Some(old_value?)),
             None => Ok(None),
@@ -220,28 +231,34 @@ where
     where
         K: Encode,
     {
-        let read = self.db.begin_read()?;
-        let table = read.open_table(self.td)?;
-        Ok(table.get(serialize_key(key)?.as_slice())?.is_some())
+        let read = self.db.begin_read().map_err(Box::new)?;
+        let table = read.open_table(self.td).map_err(Box::new)?;
+        Ok(table
+            .get(serialize_key(key).map_err(Box::new)?.as_slice())
+            .map_err(Box::new)?
+            .is_some())
     }
 
     /// Removes the value. Retruns the old value if the key was present
     pub fn remove(&self, key: K) -> Result<Option<T>, CrudError>
     where
-        K: Encode,
-        T: Decode,
+        K: Decode<()>,
+        T: Decode<()>,
     {
-        let write = self.db.begin_write()?;
+        let write = self.db.begin_write().map_err(Box::new)?;
         let value = {
-            let mut table = write.open_table(self.td)?;
-            let value = table.remove(serialize_key(key)?.as_slice())?;
+            let mut table = write.open_table(self.td).map_err(Box::new)?;
+            let value = table
+                .remove(serialize_key(key).map_err(Box::new)?.as_slice())
+                .map_err(Box::new)?;
             value.map(|val| -> Result<T, CrudError> {
                 let val_raw = val.value();
-                let (val, _) = bincode::decode_from_slice::<T, _>(&val_raw, BINCODE_DB_CONFIG)?;
+                let (val, _) = bincode::decode_from_slice::<T, _>(&val_raw, BINCODE_DB_CONFIG)
+                    .map_err(Box::new)?;
                 Ok(val)
             })
         };
-        write.commit()?;
+        write.commit().map_err(Box::new)?;
         Ok(match value {
             Some(value) => Some(value?),
             None => None,
@@ -250,25 +267,27 @@ where
     /// Removes all values where the predicates evaluate true
     pub fn remove_where<F>(&self, predicate: F) -> Result<(), CrudError>
     where
-        K: Decode,
-        T: Decode,
+        K: Decode<()>,
+        T: Decode<()>,
         F: for<'k> Fn(&K, &T) -> bool,
     {
-        let write = self.db.begin_write()?;
+        let write = self.db.begin_write().map_err(Box::new)?;
         {
-            let mut table = write.open_table(self.td)?;
-            table.retain(|key, value| {
-                let key = bincode::decode_from_slice::<K, _>(key, BINCODE_DB_CONFIG);
-                let val = bincode::decode_from_slice::<T, _>(&value, BINCODE_DB_CONFIG);
-                if let (Ok((key, _)), Ok((val, _))) = (key, val) {
-                    let remove = predicate(&key, &val);
-                    !remove
-                } else {
-                    true
-                }
-            })?;
+            let mut table = write.open_table(self.td).map_err(Box::new)?;
+            table
+                .retain(|key, value| {
+                    let key = bincode::decode_from_slice::<K, _>(key, BINCODE_DB_CONFIG);
+                    let val = bincode::decode_from_slice::<T, _>(&value, BINCODE_DB_CONFIG);
+                    if let (Ok((key, _)), Ok((val, _))) = (key, val) {
+                        let remove = predicate(&key, &val);
+                        !remove
+                    } else {
+                        true
+                    }
+                })
+                .map_err(Box::new)?;
         }
-        write.commit()?;
+        write.commit().map_err(Box::new)?;
         Ok(())
     }
 }

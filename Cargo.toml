@@ -1,12 +1,15 @@
 [package]
 name = "redb_crud"
-version = "0.3.0"
+version = "0.3.1"
 edition = "2021"
+authors = ["Marc Fischer <marcfir@proton.me>"]
+repository = "https://github.com/novomation/redb_crud"
+license = "MIT OR Apache-2.0"
+description = "CRUD operations around redb with bincode"
+
 
 [dependencies]
-redb = "2.4.0"
-bincode = "2.0.0-rc.3"
-thiserror = "2.0.11"
-uuid = { version = "1.13", features = ["v4"] }
-
-[features]
+redb = "2"
+bincode = "2.0"
+thiserror = "2.0"
+uuid = { version = "1", features = ["v4"] }
