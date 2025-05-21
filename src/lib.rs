@@ -69,11 +69,11 @@ where
     K: Encode,
 {
     /// Creates a new table for the CRUD operations
-    pub fn new(db: Arc<Database>) -> Result<Self, CrudError> {
-        // Create a randum database name and leak the name to get a static reference.
+    pub fn new(db: Arc<Database>, table_name: &str) -> Result<Self, CrudError> {
+        // Create a String of the name and leak the name to get a static reference.
         // We manually dropy the memory in the Drop impl
-        let table_name = uuid::Uuid::new_v4().to_string();
-        // Hack to allow a reference on Self. Thias also removes the lifetime from the TableDefinition.
+        let table_name = table_name.to_string();
+        // Hack to allow a reference on Self. This also removes the lifetime from the TableDefinition.
         // Safety: dropping memory in drop
         let table_name_ptr = table_name.leak();
 
@@ -323,7 +323,7 @@ mod test {
     fn smoke() {
         let db = MockDb::new();
 
-        let crud = Crud::<u64, u64>::new(db.db.clone()).unwrap();
+        let crud = Crud::<u64, u64>::new(db.db.clone(), "TEST").unwrap();
 
         crud.insert(1, 4567).unwrap();
         let res = crud.get(1);
@@ -336,7 +336,7 @@ mod test {
     fn test_drop() {
         let db = MockDb::new();
 
-        let crud = Crud::<u64, u64>::new(db.db.clone()).unwrap();
+        let crud = Crud::<u64, u64>::new(db.db.clone(), "TEST").unwrap();
 
         crud.insert(1, 4567).unwrap();
         drop(crud);
@@ -345,7 +345,7 @@ mod test {
     fn test_has_no_key() {
         let db = MockDb::new();
 
-        let crud = Crud::<u64, u64>::new(db.db.clone()).unwrap();
+        let crud = Crud::<u64, u64>::new(db.db.clone(), "TEST").unwrap();
         assert!(!crud.contains_key(0).unwrap());
     }
 
@@ -353,7 +353,7 @@ mod test {
     fn test_get_all() {
         let db = MockDb::new();
 
-        let crud = Crud::<u64, u64>::new(db.db.clone()).unwrap();
+        let crud = Crud::<u64, u64>::new(db.db.clone(), "TEST").unwrap();
         crud.insert(1, 88).unwrap();
         crud.insert(2, 99).unwrap();
         crud.insert(3, 77).unwrap();
@@ -364,7 +364,7 @@ mod test {
     fn test_get_where() {
         let db = MockDb::new();
 
-        let crud = Crud::<u64, u64>::new(db.db.clone()).unwrap();
+        let crud = Crud::<u64, u64>::new(db.db.clone(), "TEST").unwrap();
         crud.insert(1, 88).unwrap();
         crud.insert(2, 99).unwrap();
         crud.insert(3, 77).unwrap();
@@ -380,7 +380,7 @@ mod test {
     fn test_remove_where() {
         let db = MockDb::new();
 
-        let crud = Crud::<u64, u64>::new(db.db.clone()).unwrap();
+        let crud = Crud::<u64, u64>::new(db.db.clone(), "TEST").unwrap();
         crud.insert(1, 88).unwrap();
         crud.insert(2, 99).unwrap();
         crud.insert(3, 77).unwrap();
@@ -394,10 +394,28 @@ mod test {
     fn test_update() {
         let db = MockDb::new();
 
-        let crud = Crud::<u64, u64>::new(db.db.clone()).unwrap();
+        let crud = Crud::<u64, u64>::new(db.db.clone(), "TEST").unwrap();
         crud.insert(0, 55).unwrap();
         let res = crud.update(0, |_| 99).unwrap();
         assert_eq!(res, Some(55));
         assert_eq!(crud.get(0), Some(99));
+    }
+
+    #[test]
+    fn test_reopen() {
+        let path = format!("db_reopen_{}", uuid::Uuid::new_v4());
+        {
+            let db = Arc::new(Database::create(&path).unwrap());
+            let crud = Crud::<i32, i32>::new(db, "TEST").unwrap();
+            crud.insert(0, 3).unwrap();
+        }
+        {
+            let db = Arc::new(Database::create(&path).unwrap());
+            let crud = Crud::<i32, i32>::new(db, "TEST").unwrap();
+            let items = crud.get_all().unwrap();
+            assert_eq!(items, [(0, 3)])
+        }
+
+        let _ = std::fs::remove_file(path);
     }
 }
