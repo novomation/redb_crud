@@ -117,6 +117,27 @@ where
             .collect::<Result<Vec<_>, _>>()
     }
 
+    /// Reads the whole table and returns all values as a list.
+    pub fn get_all_keys(&self) -> Result<Vec<K>, CrudError>
+    where
+        K: Decode<()>,
+    {
+        let read = self.db.begin_read().map_err(Box::new)?;
+        let table = read.open_table(self.td).map_err(Box::new)?;
+
+        table
+            .iter()
+            .map_err(Box::new)?
+            .map(|el| -> Result<K, CrudError> {
+                let (key, _) = el.map_err(Box::new)?;
+                let key_raw = key.value();
+                let (key, _) = bincode::decode_from_slice::<K, _>(key_raw, BINCODE_DB_CONFIG)
+                    .map_err(Box::new)?;
+                Ok(key)
+            })
+            .collect::<Result<Vec<_>, _>>()
+    }
+
     /// Returns all values where the predicates evaluate true
     pub fn get_where<F>(&self, predicate: F) -> Result<Vec<(K, T)>, CrudError>
     where
