@@ -3,7 +3,7 @@ use bincode::{
     Decode, Encode,
 };
 pub use redb::Database;
-use redb::{ReadableTable, TableDefinition};
+use redb::{ReadableDatabase, ReadableTable, TableDefinition};
 use std::{marker::PhantomData, ptr::drop_in_place, sync::Arc};
 use thiserror::Error;
 

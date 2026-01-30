@@ -1,6 +1,6 @@
 [package]
 name = "redb_crud"
-version = "0.4.1"
+version = "0.4.2"
 edition = "2021"
 authors = ["Marc Fischer <marcfir@proton.me>"]
 repository = "https://github.com/novomation/redb_crud"
@@ -9,7 +9,7 @@ description = "CRUD operations around redb with bincode"
 
 
 [dependencies]
-redb = "2"
+redb = "3"
 bincode = "2.0"
 thiserror = "2.0"
 uuid = { version = "1", features = ["v4"] }
