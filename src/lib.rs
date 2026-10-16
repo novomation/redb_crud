@@ -290,7 +290,7 @@ where
     where
         K: Decode<()>,
         T: Decode<()>,
-        F: for<'k> Fn(&K, &T) -> bool,
+        F: Fn(&K, &T) -> bool,
     {
         let write = self.db.begin_write().map_err(Box::new)?;
         {
