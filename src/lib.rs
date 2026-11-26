@@ -101,7 +101,7 @@ where
     {
         let read = self.db.begin_read().map_err(Box::new)?;
         let table = read.open_table(self.td).map_err(Box::new)?;
-        table
+        let items = table
             .iter()
             .map_err(Box::new)?
             .map(|el| -> Result<(K, T), CrudError> {
@@ -114,7 +114,8 @@ where
                     .map_err(Box::new)?;
                 Ok((key, val))
             })
-            .collect::<Result<Vec<_>, _>>()
+            .collect::<Result<Vec<_>, _>>();
+        items
     }
 
     /// Reads the whole table and returns all values as a list.
@@ -125,7 +126,7 @@ where
         let read = self.db.begin_read().map_err(Box::new)?;
         let table = read.open_table(self.td).map_err(Box::new)?;
 
-        table
+        let keys = table
             .iter()
             .map_err(Box::new)?
             .map(|el| -> Result<K, CrudError> {
@@ -135,7 +136,8 @@ where
                     .map_err(Box::new)?;
                 Ok(key)
             })
-            .collect::<Result<Vec<_>, _>>()
+            .collect::<Result<Vec<_>, _>>();
+        keys
     }
 
     /// Returns all values where the predicates evaluate true
@@ -147,7 +149,7 @@ where
     {
         let read = self.db.begin_read().map_err(Box::new)?;
         let table = read.open_table(self.td).map_err(Box::new)?;
-        table
+        let items = table
             .iter()
             .map_err(Box::new)?
             .map(|el| -> Result<(K, T), CrudError> {
@@ -168,7 +170,8 @@ where
                     false
                 }
             })
-            .collect::<Result<Vec<(K, T)>, _>>()
+            .collect::<Result<Vec<(K, T)>, _>>();
+        items
     }
 
     /// Get a entry for the given `key`
@@ -254,10 +257,11 @@ where
     {
         let read = self.db.begin_read().map_err(Box::new)?;
         let table = read.open_table(self.td).map_err(Box::new)?;
-        Ok(table
+        let exists = table
             .get(serialize_key(key).map_err(Box::new)?.as_slice())
             .map_err(Box::new)?
-            .is_some())
+            .is_some();
+        Ok(exists)
     }
 
     /// Removes the value. Retruns the old value if the key was present
